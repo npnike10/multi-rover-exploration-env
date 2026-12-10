@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77", "wheel>=0.45"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lunar-rover-env"
+version = "0.3.1"
+description = "A simultaneous multi-rover simulator for exploration and delay-tolerant routing"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26,<3", "scikit-learn>=1.4,<2", "threadpoolctl>=3.2,<4", "Pillow>=10.1,<12"]
+
+[project.optional-dependencies]
+pettingzoo = ["pettingzoo>=1.25,<2", "gymnasium>=1.0,<2"]
+
+[tool.setuptools]
+packages = ["lunar_rover_env"]
+
+[tool.setuptools.package-data]
+lunar_rover_env = ["py.typed"]
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
