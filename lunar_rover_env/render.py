@@ -213,6 +213,7 @@ def write_replay(
     policy: Policy,
     output: Path | str,
     *,
+    seed: int | None = None,
     substep_speed: float = 1.0,
     timestep_speed: float = 1.0,
     substep_stride: int = 1,
@@ -229,7 +230,7 @@ def write_replay(
             "Choose positive playback rates with frame intervals of at least 10 ms"
         )
     output.mkdir(parents=True, exist_ok=True)
-    obs = env.reset()
+    obs = env.reset(seed=seed)
     renderer = Renderer(env)
     trail = Image.new("RGBA", renderer.size)
     brush = ImageDraw.Draw(trail)

@@ -30,6 +30,13 @@ jobs:
           from lunar_rover_env.pettingzoo import parallel_env
           def make_env():
               return parallel_env(settings=Settings(T=4))
+          env = make_env()
+          env.reset(seed=42)
+          first = env.simulator.scenario
+          env.reset()
+          assert env.simulator.scenario != first
+          env.reset(seed=42)
+          assert env.simulator.scenario == first
           parallel_api_test(make_env(), num_cycles=5)
           parallel_seed_test(make_env, num_cycles=5)
           PY

@@ -5,7 +5,7 @@ from numbers import Integral, Real
 import numpy as np
 from .allocation import allocate
 from .types import Drop, Frame, Observation, PacketID, StepInfo, Transfer
-from .world import Scenario, Settings, advance, contact, sweep
+from .world import Scenario, Settings, advance, contact, sample_layout, sweep
 
 
 @dataclass(frozen=True)
@@ -25,9 +25,18 @@ class Packet:
 
 class Environment:
     def __init__(
-        self, scenario: Scenario = Scenario(), settings: Settings = Settings()
+        self,
+        scenario: Scenario | None = None,
+        settings: Settings = Settings(),
+        *,
+        randomize_layout: bool | None = None,
     ) -> None:
-        self.scenario = scenario
+        self._randomize_layout = (
+            scenario is None if randomize_layout is None else randomize_layout
+        )
+        scenario = Scenario() if scenario is None else scenario
+        self._template = scenario
+        self._layout_rng = np.random.default_rng()
         self.cfg = settings
         self.n = len(scenario.starts)
         counts = (
@@ -75,15 +84,13 @@ class Environment:
         ):
             raise ValueError("Invalid disk")
         lander = np.asarray(scenario.lander)
+        fixed_disks = () if self._randomize_layout else scenario.drive_obstacles
         if (
             lander.shape != (2,)
             or not np.isfinite(lander).all()
             or np.any(lander < 0)
             or np.any(lander > extents)
-            or any(
-                np.linalg.norm(lander - (x, y)) <= r
-                for x, y, r in scenario.drive_obstacles
-            )
+            or any(np.linalg.norm(lander - (x, y)) <= r for x, y, r in fixed_disks)
         ):
             raise ValueError("Invalid lander location")
         for i, p in enumerate(starts[:, :2]):
@@ -95,17 +102,24 @@ class Environment:
                 )
                 or any(
                     np.linalg.norm(p - (x, y)) <= r + settings.radius
-                    for x, y, r in scenario.drive_obstacles
+                    for x, y, r in fixed_disks
                 )
             ):
                 raise ValueError("Rover spawn lacks clearance")
-        self._crater_cells = np.zeros((height, width), dtype=bool)
-        for x, y, radius in scenario.craters:
-            self._crater_cells |= np.linalg.norm(self.cells - (x, y), axis=-1) <= radius
         self.reset()
 
     def reset(self, seed: int | None = None) -> dict[int, Observation]:
-        """Start a fixed mission, allocate regions, sense, and enqueue the first packets."""
+        """Start a mission. A seed restarts the random layout sequence."""
+        if seed is not None:
+            self._layout_rng = np.random.default_rng(seed)
+        self.scenario = (
+            sample_layout(self._template, self._layout_rng, self.cfg.radius)
+            if self._randomize_layout
+            else self._template
+        )
+        self._crater_cells = np.zeros(self.cells.shape[:2], dtype=bool)
+        for x, y, radius in self.scenario.craters:
+            self._crater_cells |= np.linalg.norm(self.cells - (x, y), axis=-1) <= radius
         self._renderer = None
         self.t = 0
         self.poses = np.array(self.scenario.starts, float)

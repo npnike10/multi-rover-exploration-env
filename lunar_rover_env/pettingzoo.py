@@ -23,14 +23,19 @@ class LunarRoverParallelEnv(ParallelEnv):
 
     def __init__(
         self,
-        scenario: Scenario = Scenario(),
+        scenario: Scenario | None = None,
         settings: Settings = Settings(),
         render_mode: str | None = None,
+        *,
+        randomize_layout: bool | None = None,
     ) -> None:
         if render_mode not in (None, "rgb_array"):
             raise ValueError("Supported render_mode is 'rgb_array' or None")
         self.render_mode = render_mode
-        self.simulator = Environment(scenario, settings)
+        self.simulator = Environment(
+            scenario, settings, randomize_layout=randomize_layout
+        )
+        scenario = self.simulator.scenario
         n = self.simulator.n
         self.possible_agents = [f"rover_{i}" for i in range(n)]
         self.agents: list[str] = []
@@ -94,7 +99,7 @@ class LunarRoverParallelEnv(ParallelEnv):
         return encoded
 
     def reset(self, seed: int | None = None, options: dict | None = None):
-        """Restore the configured mission. A seed also seeds each agent's spaces."""
+        """Start a mission. A seed restarts layout sampling and seeds each agent's spaces."""
         if seed is not None:
             rng = np.random.default_rng(seed)
             for space in (
@@ -153,9 +158,13 @@ class LunarRoverParallelEnv(ParallelEnv):
 
 
 def parallel_env(
-    scenario: Scenario = Scenario(),
+    scenario: Scenario | None = None,
     settings: Settings = Settings(),
     render_mode: str | None = None,
+    *,
+    randomize_layout: bool | None = None,
 ) -> LunarRoverParallelEnv:
-    """Create a PettingZoo ParallelEnv for the given fixed scenario and mission."""
-    return LunarRoverParallelEnv(scenario, settings, render_mode)
+    """Create a parallel mission with randomized terrain or an explicit scenario."""
+    return LunarRoverParallelEnv(
+        scenario, settings, render_mode, randomize_layout=randomize_layout
+    )

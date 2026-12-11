@@ -41,7 +41,9 @@ The native `Environment` accepts `Action` objects keyed by integer rover ID. Its
 
 ## Environment
 
-By default, three rovers explore a fixed 26 × 14 m region with ten rocks and five craters. Motion is continuous. Rocks block motion, sensing, and radio. Craters block motion and allow sensing and radio across them. Pass a `Scenario` to change the terrain and rover starts, or `Settings` to change mission and vehicle parameters.
+By default, three rovers explore a 26 × 14 m region with ten rocks and five craters. Each reset samples new obstacle centers uniformly within the boundary, rejecting overlaps and reserving clearance around the lander and rover starts. Sizes and starting poses stay fixed. Rocks block motion, sensing, and radio. Craters block motion and allow sensing and radio across them.
+
+For a reproducible series of maps, call `reset(seed=42)` once, then `reset()` for subsequent episodes. Repeating `reset(seed=42)` replays the first map. This works with both `Environment` and `parallel_env`. Pass an explicit `Scenario` for a fixed map (`Scenario()` gives the original layout), or pass `randomize_layout=True` alongside a scenario to resample its obstacle positions. `Settings` controls mission and vehicle parameters.
 
 ### Action space
 
@@ -63,7 +65,7 @@ All rovers receive the same unique-delivery increment. Count it once per timeste
 
 `Environment.render()` returns an RGB array. With PettingZoo, use `parallel_env(render_mode="rgb_array")`. The evaluator view shades crater footprints by mapped area, including rims in surveyed cells. Rocks brighten in cells with a detected obstacle surface.
 
-To record a mission, call `write_replay(env, controller, "artifacts/replay")` from `lunar_rover_env.render`. The controller receives the native environment and observations and returns one `Action` per rover. Recording produces an initial layout PNG, timestep and substep GIFs, and a JSON event trace.
+To record a seeded mission, call `write_replay(env, controller, "artifacts/replay", seed=42)` from `lunar_rover_env.render`. The controller receives the native environment and observations and returns one `Action` per rover. Recording produces an initial layout PNG, timestep and substep GIFs, and a JSON event trace.
 
 ## References
 

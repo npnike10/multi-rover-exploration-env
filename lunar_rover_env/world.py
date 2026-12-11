@@ -1,6 +1,7 @@
 """Geometry in metres, radians and seconds. Grid arrays are indexed [y, x]."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
+from math import hypot
 import numpy as np
 
 
@@ -39,6 +40,33 @@ class Scenario:
     @property
     def drive_obstacles(self):
         return self.rocks + self.craters
+
+
+def sample_layout(
+    template: Scenario, rng: np.random.Generator, rover_radius: float
+) -> Scenario:
+    """Place the template's disks without overlap, keeping the launch area clear."""
+    keep_clear = [(*template.lander, template.cell)]
+    keep_clear.extend(
+        (x, y, rover_radius + template.cell) for x, y, _ in template.starts
+    )
+    disks = []
+    # Place the larger crater footprints first. Keep the order within each type.
+    for _, _, radius in (*template.craters, *template.rocks):
+        if 2 * radius > min(template.width, template.height):
+            raise ValueError("Obstacle diameter exceeds the randomized map dimensions")
+        for _ in range(1000):
+            x = rng.uniform(radius, template.width - radius)
+            y = rng.uniform(radius, template.height - radius)
+            if all(hypot(x - a, y - b) > radius + r for a, b, r in keep_clear):
+                disk = (x, y, radius)
+                disks.append(disk)
+                keep_clear.append(disk)
+                break
+        else:
+            raise ValueError("Could not place all obstacles with clearance on this map")
+    split = len(template.craters)
+    return replace(template, craters=tuple(disks[:split]), rocks=tuple(disks[split:]))
 
 
 @dataclass(frozen=True)
