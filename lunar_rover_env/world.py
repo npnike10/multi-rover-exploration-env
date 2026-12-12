@@ -16,6 +16,8 @@ class Scenario:
         (0.7, 2.6, -0.7),
         (1.5, 3.0, 0.7),
         (0.7, 3.4, np.pi / 2),
+        (1.3, 2.6, -np.pi / 3),
+        (1.3, 3.4, np.pi / 3),
     )
     # Radii interpolate the previous Surveyor and USGS quantiles at equal ranks.
     rocks: tuple[tuple[float, float, float], ...] = (
@@ -90,7 +92,7 @@ class Settings:
     substeps: int = 8
     sensor: float = 2.0
     fov: float = np.pi / 2
-    peer_range: float = 3.5
+    peer_range: float = 5.0
     lander_range: float = 8.0
     peer_capacity: int = 2
     lander_capacity: int = 3

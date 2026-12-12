@@ -45,12 +45,12 @@ The native `Environment` accepts `Action` objects keyed by integer rover ID. Its
 | Default | Value |
 |---|---|
 | Region | 25 × 25 m, 125 × 125 cells of 0.2 m |
-| Team | Three rovers beside a lander at (1, 3) m |
+| Team | Five rovers beside a lander at (1, 3) m |
 | Mission | 1,500 one-second decisions, eight motion substeps per second |
 | Motion | 0.18 m body radius, 0.075 m/s forward, 90°/s turning |
 | Sensor | Forward 90° sector, 2 m depth |
 | Terrain | 17 rocks and 9 craters |
-| Radio | Peer links below 3.5 m at 2 packets/s, lander links below 8 m at 3 packets/s |
+| Radio | Peer links below 5 m at 2 packets/s, lander links below 8 m at 3 packets/s |
 | Storage | 175 packets per rover, unlimited at the lander |
 
 Each reset samples obstacle centers uniformly, rejecting overlap and reserving launch clearance. Sizes and starts stay fixed. For a reproducible sequence, seed the first reset and call `reset()` thereafter. Pass a `Scenario` for a fixed layout, or add `randomize_layout=True` to resample its obstacle positions. Supply one start per rover. `Settings` controls mission and vehicle parameters.

@@ -40,8 +40,14 @@ class Renderer:
             30 + (625 - self.map_size[0]) // 2,
             62 + (625 - self.map_size[1]) // 2,
         )
-        colors = [(238, 157, 79), (86, 185, 179), (165, 149, 223)]
-        for i in range(3, env.n):
+        colors = [
+            (238, 157, 79),
+            (86, 185, 179),
+            (165, 149, 223),
+            (231, 109, 154),
+            (148, 196, 85),
+        ]
+        for i in range(len(colors), env.n):
             colors.append(
                 tuple(
                     round(255 * v) for v in hsv_to_rgb(i * 0.618033989 % 1, 0.55, 0.94)
@@ -149,9 +155,11 @@ class Renderer:
                     outline="white",
                 )
                 label_pos = (a, b - radius - 2)
-                if np.linalg.norm(p[:2] - self.scenario.lander) * self.scale < 24:
-                    side = -1 if p[0] < self.scenario.lander[0] else 1
-                    label_pos = (a + side * (radius + 7), b + 5)
+                offset = p[:2] - self.scenario.lander
+                distance = np.linalg.norm(offset)
+                if 0 < distance * self.scale < 24:
+                    dx, dy = offset * ((radius + 8) / distance)
+                    label_pos = (a + dx, b - dy + 5)
                 d.text(
                     label_pos,
                     rover_name(i),

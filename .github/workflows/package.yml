@@ -37,6 +37,7 @@ jobs:
           assert env.simulator.scenario != first
           obs, _ = env.reset(seed=42)
           assert env.simulator.scenario == first
+          assert len(obs) == 5 and env.simulator.cfg.peer_range == 5.0
           assert env.state_space.contains(env.state())
           assert all(o["last_lander_coverage"].shape == (125, 125) for o in obs.values())
           assert all(o["lander_sync_age"].item() == 0 for o in obs.values())
