@@ -61,7 +61,8 @@ class LunarRoverParallelEnv(ParallelEnv):
                 np.array([scenario.width, scenario.height], np.float32),
             ),
             terrain=spaces.Box(-1, 1, shape, np.int8),
-            f=spaces.Box(0, 1, (1,), np.float32),
+            last_lander_coverage=spaces.Box(0, 1, shape, np.int8),
+            lander_sync_age=spaces.Box(-1, settings.T, (1,), np.int64),
             remaining=spaces.Box(0, settings.T, (1,), np.int64),
             mask=spaces.Box(0, 1, (n + 1,), np.int8),
             features=spaces.Box(0, np.inf, (n + 1, 6), np.float32),
@@ -90,7 +91,8 @@ class LunarRoverParallelEnv(ParallelEnv):
                 "region_id": obs["region_id"],
                 "lander": np.asarray(obs["lander"], dtype=np.float32),
                 "terrain": obs["terrain"],
-                "f": np.array([obs["f"]], dtype=np.float32),
+                "last_lander_coverage": obs["last_lander_coverage"].astype(np.int8),
+                "lander_sync_age": np.array([obs["lander_sync_age"]], dtype=np.int64),
                 "remaining": np.array([obs["remaining"]], dtype=np.int64),
                 "mask": obs["mask"].astype(np.int8),
                 "features": obs["features"].astype(np.float32),
@@ -112,12 +114,12 @@ class LunarRoverParallelEnv(ParallelEnv):
         return self._encode(self.simulator.reset(seed)), {a: {} for a in self.agents}
 
     def step(self, actions: dict[str, dict[str, Any]]):
-        """Apply a joint action. A disconnected recipient resolves to hold."""
+        """Apply a joint action. An unavailable recipient resolves to hold."""
         if not self.agents:
             raise RuntimeError("Call reset() before starting another mission")
         if not isinstance(actions, dict) or actions.keys() != self.action_spaces.keys():
             raise ValueError("Supply one action for every rover")
-        links = self.simulator.links()
+        mask = self.simulator.action_mask()
         commands = {}
         infos = {}
         for i, agent in enumerate(self.agents):
@@ -126,7 +128,7 @@ class LunarRoverParallelEnv(ParallelEnv):
                 raise ValueError(f"Action outside the declared space for {agent}")
             speed, heading = map(float, act["motion"])
             requested = int(act["recipient"])
-            recipient = requested if links[i, requested] else i
+            recipient = requested if mask[i, requested] else i
             # Map float32 endpoints back to the exact native physical bounds.
             commands[i] = Action(
                 min(speed, self.simulator.cfg.speed),
@@ -134,13 +136,13 @@ class LunarRoverParallelEnv(ParallelEnv):
                 recipient,
             )
             infos[agent] = {"requested_recipient": requested, "recipient": recipient}
-        obs, increment, done, self.last_step_info = self.simulator.step(commands)
+        obs, reward, done, self.last_step_info = self.simulator.step(commands)
         agents = self.agents
         if done:
             self.agents = []
         return (
             self._encode(obs),
-            dict.fromkeys(agents, float(increment)),
+            dict.fromkeys(agents, reward),
             dict.fromkeys(agents, done),
             dict.fromkeys(agents, False),
             infos,

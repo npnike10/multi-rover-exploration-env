@@ -16,7 +16,8 @@ class Observation(TypedDict):
     region_id: int
     lander: tuple[float, float]
     terrain: NDArray[np.int8]
-    f: float
+    last_lander_coverage: BoolGrid
+    lander_sync_age: int
     remaining: int
     mask: BoolGrid
     features: FloatArray
@@ -32,6 +33,9 @@ class Frame(TypedDict):
     queues: tuple[int, ...]
     observed: BoolGrid
     occupied: BoolGrid
+    received: BoolGrid
+    sensed_coverage: float
+    lander_coverage: float
     delivered: int
 
 
@@ -47,5 +51,8 @@ class StepInfo(TypedDict):
     increment: int
     delivered: int
     coverage: float
-    shortfall: float
+    sensed_coverage: float
+    lander_coverage: float
+    coverage_increment: float
+    lander_sync_age: tuple[int, ...]
     substeps: NotRequired[list[Frame]]

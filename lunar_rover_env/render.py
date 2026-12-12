@@ -30,12 +30,16 @@ class Renderer:
         self.settings = env.cfg
         self.labels = env.labels.copy()
         self.assignment = env.assignment.copy()
-        self.scale = min(728 / self.scenario.width, 392 / self.scenario.height)
+        self.scale = 625 / max(self.scenario.width, self.scenario.height)
         self.map_size = (
             max(1, round(self.scenario.width * self.scale)),
             max(1, round(self.scenario.height * self.scale)),
         )
-        self.size = (800, 585 + 76 * ((env.n - 1) // 7))
+        self.size = (990, max(720, 610 + 25 * env.n))
+        self.offset = (
+            30 + (625 - self.map_size[0]) // 2,
+            62 + (625 - self.map_size[1]) // 2,
+        )
         colors = [(238, 157, 79), (86, 185, 179), (165, 149, 223)]
         for i in range(3, env.n):
             colors.append(
@@ -44,7 +48,9 @@ class Renderer:
                 )
             )
         self.colors = colors
-        self.shades = (np.array([0.26, 0.84])[:, None, None] * colors).astype(np.uint8)
+        self.shades = (np.array([0.22, 0.56, 1.0])[:, None, None] * colors).astype(
+            np.uint8
+        )
         self.hazard_layers = []
         for field, disks, (low, high) in (
             ("occupied", self.scenario.rocks, ROCK),
@@ -68,8 +74,8 @@ class Renderer:
 
     def xy(self, position):
         return (
-            36 + position[0] * self.scale,
-            50 + self.map_size[1] - position[1] * self.scale,
+            self.offset[0] + position[0] * self.scale,
+            self.offset[1] + self.map_size[1] - position[1] * self.scale,
         )
 
     def overview(self) -> Image.Image:
@@ -83,6 +89,9 @@ class Renderer:
             queues=(0,) * n,
             observed=np.zeros(shape, bool),
             occupied=np.ones(shape, bool),
+            received=np.zeros(shape, bool),
+            sensed_coverage=0.0,
+            lander_coverage=0.0,
             delivered=0,
         )
         return self._draw(frame, None, overview=True)
@@ -99,16 +108,16 @@ class Renderer:
         def label(x, y, value, size=16, color="#eef1ee"):
             d.text((x, y), value, fill=color, font=ImageFont.load_default(size=size))
 
-        label(36, 10, "Starting layout" if overview else "Multi-rover exploration", 23)
+        label(30, 16, "Starting layout" if overview else "Multi-rover exploration", 25)
         if not overview:
-            label(575, 16, f"Time   {frame['time']:.3f} / {self.settings.T} s")
-        known = frame["observed"]
-        raster = self.shades[known.astype(int), self.labels]
+            label(695, 22, f"Time   {frame['time']:.3f} / {self.settings.T} s")
+        status = frame["observed"].astype(int) + frame["received"]
+        raster = self.shades[status, self.labels]
         im.paste(
             Image.fromarray(raster[::-1]).resize(
                 self.map_size, Image.Resampling.NEAREST
             ),
-            (36, 50),
+            self.offset,
         )
         for field, dim, bright, footprint in self.hazard_layers:
             layer = bright
@@ -118,7 +127,7 @@ class Renderer:
                     Image.fromarray(frame[field][::-1])
                     .resize(self.map_size, Image.Resampling.NEAREST)
                     .convert("L"),
-                    (36, 50),
+                    self.offset,
                 )
                 layer = Image.composite(bright, dim, visibility)
             im.paste(layer, mask=footprint)
@@ -140,7 +149,7 @@ class Renderer:
                     outline="white",
                 )
                 label_pos = (a, b - radius - 2)
-                if overview:
+                if np.linalg.norm(p[:2] - self.scenario.lander) * self.scale < 24:
                     side = -1 if p[0] < self.scenario.lander[0] else 1
                     label_pos = (a + side * (radius + 7), b + 5)
                 d.text(
@@ -152,49 +161,53 @@ class Renderer:
                     stroke_fill="#14202d",
                     font=ImageFont.load_default(size=12),
                 )
+        x = 695
         if overview:
-            label(36, 451, "Region", 19)
+            label(x, 140, "Sub-regions", 21)
+            y = 185
         else:
-            label(
-                36,
-                451,
-                f"Coverage   {known.mean():.1%}   [target {self.settings.f:.0%}]",
-                19,
+            label(x, 65, "At the lander", 18)
+            # Show all received cells, even underneath hazard and rover symbols.
+            thumb = tuple(max(1, round(v * 250 / 625)) for v in self.map_size)
+            received = Image.fromarray(frame["received"][::-1]).resize(
+                thumb, Image.Resampling.NEAREST
             )
-            label(545, 451, f"Delivered packets   {frame['delivered']}", 19)
-        for i, region in enumerate(self.assignment):
-            row, col = divmod(i, 7)
-            spacing = min(132, 660 // min(len(self.assignment), 7)) if overview else 88
-            x, y = 120 + spacing * col, 486 + 76 * row
-            group = "Sub-region" if overview else "Region"
-            label(x - 7, y, f"{group} {rover_name(i)}", 14)
-            for status, title in enumerate(
-                ("Assigned",) if overview else ("Unknown", "Observed")
+            im.paste("#0b131e", (x, 99, x + thumb[0], 99 + thumb[1]))
+            im.paste("#81e7ca", (x, 99, x + thumb[0], 99 + thumb[1]), received)
+            d.rectangle((x - 1, 98, x + thumb[0], 99 + thumb[1]), outline="#43576b")
+            for i, (title, value) in enumerate(
+                (
+                    ("Lander coverage", f"{frame['lander_coverage']:.2%}"),
+                    ("Team sensed", f"{frame['sensed_coverage']:.2%}"),
+                    ("Packets delivered", str(frame["delivered"])),
+                )
             ):
-                line = y + 22 + status * 17
-                if col == 0:
-                    label(36, line - 2, title, 13)
+                label(x, 369 + i * 28, title, 17)
+                label(
+                    x + 178, 369 + i * 28, value, 17, "#81e7ca" if i == 0 else "#eef1ee"
+                )
+            for col, title in enumerate(("Unseen", "Sensed only", "At lander")):
+                label(x + 58 + 72 * col, 474, title, 12)
+            y = 500
+        for i, region in enumerate(self.assignment):
+            label(x, y, rover_name(i), 15)
+            for level in range(1 if overview else 3):
+                px = x + 59 + level * 72
                 d.rectangle(
-                    (x, line, x + 28, line + 10),
-                    fill=tuple(self.shades[status, region]),
+                    (px, y + 2, px + 49, y + 16),
+                    fill=tuple(self.shades[level, region]),
                     outline="#87929e",
                 )
-        y = self.size[1] - 20
+            y += 25
+        y += 22
+        for px, style, title in ((x, ROCK, "Rock"), (x + 131, CRATER, "Crater")):
+            d.rectangle((px, y, px + 14, y + 14), fill=style[1][0], outline=style[1][1])
+            label(px + 22, y - 2, title, 15)
+        d.rectangle((x, y + 32, x + 14, y + 46), fill="white")
+        label(x + 22, y + 30, "Lander", 15)
         if not overview:
-            d.line((36, y, 62, y), fill="#b4ff8d", width=3)
-            label(70, y - 9, "Radio link", 14)
-        for x, style, title, status in (
-            (180, ROCK, "Rock", "unseen / seen"),
-            (390, CRATER, "Crater", "unmapped / mapped"),
-        ):
-            low, high = style
-            if not overview:
-                d.rectangle((x, y - 6, x + 12, y + 6), fill=low[0], outline=low[1])
-                x += 15
-            d.rectangle((x, y - 6, x + 12, y + 6), fill=high[0], outline=high[1])
-            label(x + 20, y - 9, title if overview else f"{title}: {status}", 14)
-        d.rectangle((631, y - 6, 644, y + 6), fill="white")
-        label(653, y - 9, "Lander", 14)
+            d.line((x + 130, y + 39, x + 150, y + 39), fill="#b4ff8d", width=3)
+            label(x + 158, y + 30, "Radio link", 15)
         return im
 
 

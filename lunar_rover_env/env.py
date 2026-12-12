@@ -5,7 +5,8 @@ from numbers import Integral, Real
 import numpy as np
 from .allocation import allocate
 from .types import Drop, Frame, Observation, PacketID, StepInfo, Transfer
-from .world import Scenario, Settings, advance, contact, sample_layout, sweep
+from .sensing import TerrainSensor
+from .world import Scenario, Settings, advance, contact, sample_layout
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,25 @@ class Packet:
     created: int
     terrain: bytes
     size: int = 1456
+    origin_yx: tuple[int, int] = (0, 0)
+    shape: tuple[int, int] = (0, 0)
+
+    @classmethod
+    def capture(cls, rover: int, time: int, interval: np.ndarray) -> "Packet":
+        """Freeze the smallest rectangle of interval measurements, including unknown holes."""
+        ys, xs = np.nonzero(interval >= 0)
+        if not ys.size:
+            return cls((rover, time), time, b"")
+        y, x = int(ys.min()), int(xs.min())
+        patch = interval[y : ys.max() + 1, x : xs.max() + 1]
+        return cls(
+            (rover, time), time, patch.tobytes(), origin_yx=(y, x), shape=patch.shape
+        )
+
+    @property
+    def patch(self) -> np.ndarray:
+        """Read-only classifications indexed relative to origin_yx."""
+        return np.frombuffer(self.terrain, np.int8).reshape(self.shape)
 
 
 class Environment:
@@ -57,16 +77,25 @@ class Environment:
             settings.peer_range,
             settings.lander_range,
         )
+        if not all(np.isfinite(lengths)) or min(lengths) <= 0:
+            raise ValueError("Invalid physical scale")
+        if not 0 < settings.fov <= 2 * np.pi:
+            raise ValueError("Field of view must be in (0, 2π] radians")
+        cost = settings.coverage_sync_cost_packets
         if (
-            not all(np.isfinite(lengths))
-            or min(lengths) <= 0
-            or not 0 <= settings.f <= 1
+            isinstance(cost, bool)
+            or not isinstance(cost, Integral)
+            or not 0 <= cost <= settings.lander_capacity
         ):
-            raise ValueError("Invalid physical scale or target")
+            raise ValueError(
+                "Coverage sync cost must be an integer from zero to lander capacity"
+            )
         extents = np.array([scenario.width, scenario.height])
         shape = extents / scenario.cell
         if min(shape) <= 0 or not np.allclose(shape, shape.round(), atol=1e-10, rtol=0):
-            raise ValueError("Arena dimensions must be positive multiples of cell size")
+            raise ValueError(
+                "Region dimensions must be positive multiples of cell size"
+            )
         width, height = shape.round().astype(int)
         if not 1 <= self.n <= width * height:
             raise ValueError(
@@ -120,6 +149,9 @@ class Environment:
         self._crater_cells = np.zeros(self.cells.shape[:2], dtype=bool)
         for x, y, radius in self.scenario.craters:
             self._crater_cells |= np.linalg.norm(self.cells - (x, y), axis=-1) <= radius
+        self._sensor = TerrainSensor(self.scenario, self.cells, self._crater_cells)
+        self._eligible = self._sensor.observable(self.cfg)
+        self._eligible_count = int(self._eligible.sum())
         self._renderer = None
         self.t = 0
         self.poses = np.array(self.scenario.starts, float)
@@ -127,24 +159,35 @@ class Environment:
             self.cells, self.poses[:, :2]
         )
         self.maps = np.full((self.n, *self.labels.shape), -1, np.int8)
+        self._interval = np.full_like(self.maps, -1)
+        self._received = np.zeros(self.labels.shape, bool)
+        self._feedback = np.zeros(self.maps.shape, bool)
+        self._sync_time = np.full(self.n, -1, int)
         self.queues = [[] for _ in self.poses]
         self.sink = {}
         self.dropped = set()
         self.generated = set()
         self._sense()
         self._emit([])
+        self._sync()
         return self.observe()
 
     def _sense(self):
-        for pose, terrain in zip(self.poses, self.maps):
-            sweep(
-                pose[:2],
-                terrain,
-                self.cells,
-                self.scenario,
-                self.cfg.sensor,
-                self._crater_cells,
-            )
+        for pose, local, interval in zip(self.poses, self.maps, self._interval):
+            ids, hazards = self._sensor.scan(pose, self.cfg)
+            # A visible surface and clear ground can share a cell. Hazard wins.
+            np.maximum.at(local.ravel(), ids, hazards)
+            np.maximum.at(interval.ravel(), ids, hazards)
+
+    def _sync(self):
+        """Only a decision boundary can refresh a private lander cache."""
+        direct = self.links()[: self.n, self.n]
+        self._feedback[direct] = self._received
+        self._sync_time[direct] = self.t
+
+    def _sync_age(self, i):
+        last = int(self._sync_time[i])
+        return self.t - last if last >= 0 else -1
 
     def _trim(self, i, cause, events):
         q = self.queues[i]
@@ -156,7 +199,8 @@ class Environment:
 
     def _emit(self, events):
         for i, q in enumerate(self.queues):
-            packet = Packet((i, self.t), self.t, self.maps[i].tobytes())
+            packet = Packet.capture(i, self.t, self._interval[i])
+            self._interval[i].fill(-1)
             self.generated.add(packet.id)
             q.append(packet)
             self._trim(i, "generation", events)
@@ -171,13 +215,41 @@ class Environment:
             )
         return mask
 
+    def _capacity(self, recipient: int) -> int:
+        """Payload budget on an active link after the optional feedback reservation."""
+        if recipient == self.n:
+            return self.cfg.lander_capacity - self.cfg.coverage_sync_cost_packets
+        return self.cfg.peer_capacity
+
+    def action_mask(self, links: np.ndarray | None = None) -> np.ndarray:
+        """Available recipients, including hold, for each sender."""
+        if links is None:
+            links = self.links()
+        mask = links[: self.n].copy()
+        if self._capacity(self.n) == 0:
+            mask[:, self.n] = False
+        return mask
+
+    def _fraction(self, bitmap: np.ndarray) -> float:
+        return int(np.count_nonzero(bitmap & self._eligible)) / self._eligible_count
+
+    @property
+    def sensed_coverage(self) -> float:
+        return self._fraction(np.any(self.maps >= 0, axis=0))
+
+    @property
+    def lander_coverage(self) -> float:
+        return self._fraction(self._received)
+
     @property
     def coverage(self):
-        return np.any(self.maps >= 0, axis=0).mean().item()
+        """Compatibility alias for team sensed coverage."""
+        return self.sensed_coverage
 
     def observe(self) -> dict[int, Observation]:
         """Return detached local observations keyed by rover ID."""
         links = self.links()
+        mask = self.action_mask(links)
         lander = self.scenario.lander
         region_dist = np.linalg.norm(self.centroids[self.assignment] - lander, axis=1)
         node_dist = np.linalg.norm(self.poses[:, :2] - lander, axis=1)
@@ -203,9 +275,10 @@ class Environment:
                 region_id=int(self.assignment[i]),
                 lander=tuple(lander),
                 terrain=self.maps[i].copy(),
-                f=self.cfg.f,
+                last_lander_coverage=self._feedback[i].copy(),
+                lander_sync_age=self._sync_age(i),
                 remaining=self.cfg.T - self.t,
-                mask=links[i].copy(),
+                mask=mask[i].copy(),
                 features=features,
                 ttl=None,
             )
@@ -232,6 +305,9 @@ class Environment:
             queues=tuple(map(len, self.queues)),
             observed=terrain >= 0,
             occupied=terrain == 1,
+            received=self._received.copy(),
+            sensed_coverage=self.sensed_coverage,
+            lander_coverage=self.lander_coverage,
             delivered=len(self.sink),
         )
 
@@ -244,7 +320,7 @@ class Environment:
         for i, j in enumerate(sends):
             if i == j:
                 continue
-            cap = self.cfg.lander_capacity if j == self.n else self.cfg.peer_capacity
+            cap = self._capacity(j)
             batch = self.queues[i][:cap]
             del self.queues[i][:cap]
             transfers.append((i, j, [p.id for p in batch]))
@@ -253,6 +329,11 @@ class Environment:
                     if packet.id not in self.sink:
                         self.sink[packet.id] = packet
                         deliveries.append(packet.id)
+                        y, x = packet.origin_yx
+                        height, width = packet.shape
+                        self._received[y : y + height, x : x + width] |= (
+                            packet.patch >= 0
+                        )
             else:
                 incoming[j].extend(batch)
         for j, batch in enumerate(incoming):
@@ -262,11 +343,12 @@ class Environment:
 
     def step(
         self, actions: Mapping[int, Action], *, record_substeps: bool = False
-    ) -> tuple[dict[int, Observation], int, bool, StepInfo]:
-        """Apply simultaneous actions over one second. Return observations, increment, done and diagnostics."""
+    ) -> tuple[dict[int, Observation], float, bool, StepInfo]:
+        """Apply simultaneous actions over one second. Return observations, lander coverage gain, done and diagnostics."""
         if self.t == self.cfg.T:
             raise RuntimeError("Mission ended")
         links = self.links()
+        mask = self.action_mask(links)
         if set(actions) != set(range(self.n)):
             raise ValueError("Supply one action for every rover")
         sends = []
@@ -284,14 +366,16 @@ class Environment:
             if (
                 not isinstance(j, Integral)
                 or not 0 <= j <= self.n
-                or not links[i, j]
+                or not mask[i, j]
                 or not np.isfinite(a.heading_change)
                 or not 0 <= a.speed <= self.cfg.speed
             ):
                 raise ValueError(f"Invalid action for rover {i}")
             sends.append(int(j))
         before = tuple(map(len, self.queues))
+        previous_coverage = self.lander_coverage
         transfers, deliveries, drops = self._route(sends)
+        reward = self.lander_coverage - previous_coverage
         speeds = np.array([actions[i].speed for i in range(self.n)])
         targets = self.poses[:, 2] + [actions[i].heading_change for i in range(self.n)]
         substeps = []
@@ -304,6 +388,8 @@ class Environment:
         done = self.t == self.cfg.T
         if not done:
             self._emit(drops)
+            self._sync()
+        sensed = self.sensed_coverage
         info = StepInfo(
             timestep=self.t - 1,
             links=links,
@@ -315,9 +401,12 @@ class Environment:
             deliveries=deliveries,
             increment=len(deliveries),
             delivered=len(self.sink),
-            coverage=self.coverage,
-            shortfall=max(0.0, self.cfg.f - self.coverage),
+            coverage=sensed,
+            sensed_coverage=sensed,
+            lander_coverage=self.lander_coverage,
+            coverage_increment=reward,
+            lander_sync_age=tuple(self._sync_age(i) for i in range(self.n)),
         )
         if record_substeps:
             info["substeps"] = substeps
-        return self.observe(), len(deliveries), done, info
+        return self.observe(), reward, done, info

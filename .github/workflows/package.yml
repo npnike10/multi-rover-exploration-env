@@ -35,8 +35,11 @@ jobs:
           first = env.simulator.scenario
           env.reset()
           assert env.simulator.scenario != first
-          env.reset(seed=42)
+          obs, _ = env.reset(seed=42)
           assert env.simulator.scenario == first
+          assert env.state_space.contains(env.state())
+          assert all(o["last_lander_coverage"].shape == (125, 125) for o in obs.values())
+          assert all(o["lander_sync_age"].item() == 0 for o in obs.values())
           parallel_api_test(make_env(), num_cycles=5)
           parallel_seed_test(make_env, num_cycles=5)
           PY
@@ -52,8 +55,10 @@ jobs:
           from skrl.utils.spaces.torch import unflatten_tensorized_space
           from lunar_rover_env import Settings
           from lunar_rover_env.pettingzoo import parallel_env
-          env = wrap_env(parallel_env(settings=Settings(T=2)), wrapper="pettingzoo")
+          raw = parallel_env(settings=Settings(T=2))
+          env = wrap_env(raw, wrapper="pettingzoo")
           obs, _ = env.reset()
+          total = 0.0
           for timestep in range(2):
               actions = {}
               for i, agent in enumerate(env.agents):
@@ -61,9 +66,12 @@ jobs:
                   recipient = len(mask) - 1 if mask[-1] else i
                   actions[agent] = torch.tensor([[0.03, 0.0, recipient]], device=env.device)
               obs, rewards, terminated, truncated, _ = env.step(actions)
-              assert all(r.item() == 3 for r in rewards.values())
+              gain = raw.last_step_info["coverage_increment"]
+              assert all(abs(r.item() - gain) < 1e-7 for r in rewards.values())
+              total += gain
               assert all(v.item() == (timestep == 1) for v in terminated.values())
               assert not any(v.item() for v in truncated.values())
+          assert 0 < total == raw.last_step_info["lander_coverage"]
           assert not env.agents
           env.close()
           PY
