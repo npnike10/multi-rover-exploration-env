@@ -48,7 +48,7 @@ The native `Environment` accepts `Action` objects keyed by integer rover ID. Its
 | Team | Five rovers beside a lander at (1, 3) m |
 | Mission | 1,500 one-second decisions, eight motion substeps per second |
 | Motion | 0.18 m body radius, 0.075 m/s forward, 90°/s turning |
-| Sensor | Forward 90° sector, 2 m depth |
+| Sensor | Forward 90° sector, 1.5 m depth |
 | Terrain | 17 rocks and 9 craters |
 | Radio | Peer links below 5 m at 2 packets/s, lander links below 8 m at 3 packets/s |
 | Storage | 175 packets per rover, unlimited at the lander |
@@ -86,7 +86,7 @@ Both coverage fractions use the same fixed set of observable cells. `sensed_cove
 
 At reset, the simulator approximates reachable rover positions on a 5 cm mesh with exact starts, grid centers, body-clear boundaries and extra samples near narrow gaps. It checks connecting segments against body-inflated obstacles and flood-fills from all starts. A cell qualifies if a reachable position can see it at some heading, independent of travel time. Very narrow passages or marginal sight lines can be sensitive to mesh resolution.
 
-Live scans and eligibility use the same depth and rock occlusion tests. Ground and crater cells use their centers. Rock surfaces use arc midpoints split at cell boundaries and every 1/64 turn. A visible surface takes precedence over free ground in the same cell. `Settings(sensor=2.0, fov=2*np.pi)` gives 360° sensing.
+Live scans and eligibility use the same depth and rock occlusion tests. Sensing continues during turns and across sub-region boundaries. Ground and crater cells use their centers. Rock surfaces use arc midpoints split at cell boundaries and every 1/64 turn. A visible surface takes precedence over free ground in the same cell. Use `Settings(sensor=2.0)` to reproduce the previous depth or `Settings(fov=2*np.pi)` for 360° sensing.
 
 Diagnostics report `delivered` and `increment` for unique packet counts, `coverage_increment` for the reward and `coverage` as an alias for `sensed_coverage`.
 

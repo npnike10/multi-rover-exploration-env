@@ -90,7 +90,7 @@ class Settings:
     speed: float = 0.075
     turn: float = np.pi / 2
     substeps: int = 8
-    sensor: float = 2.0
+    sensor: float = 1.5
     fov: float = np.pi / 2
     peer_range: float = 5.0
     lander_range: float = 8.0
